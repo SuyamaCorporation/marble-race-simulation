@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>マーブルレース シミュレーター</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0a0a12; }
+  canvas { display: block; border-radius: 8px; }
+  .marble-rank { transition: background 0.3s; }
+</style>
+</head>
+<body class="text-white min-h-screen">
+<div class="max-w-5xl mx-auto px-4 py-6">
+  <header class="text-center mb-4">
+    <h1 class="text-2xl font-bold text-blue-300 mb-1">🔵 マーブルレース シミュレーター</h1>
+    <p class="text-blue-500 text-sm">物理演算による白熱マーブルレース</p>
+  </header>
+
+  <div class="grid lg:grid-cols-4 gap-4">
+    <!-- Controls -->
+    <div class="space-y-3">
+      <div class="bg-blue-900/20 rounded-xl p-4 border border-blue-800/50">
+        <h2 class="font-semibold text-blue-300 mb-3">⚙️ コース設定</h2>
+        <div class="space-y-3">
+          <div>
+            <label class="text-xs text-gray-400 block mb-1" for="c-type">コース形状</label>
+            <select id="c-type" class="w-full bg-gray-800 text-white rounded-lg px-2 py-1.5 text-xs border border-gray-600 focus:border-blue-500 focus:outline-none" aria-label="コース形状">
+              <option value="winding">蛇行コース</option>
+              <option value="straight">直線コース</option>
+              <option value="zigzag">ジグザグ</option>
+              <option value="spiral">スパイラル</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between mb-1">
+              <span>マーブル数</span><span id="marble-count-val">5</span>
+            </label>
+            <input type="range" id="marble-count" min="2" max="8" value="5" class="w-full accent-blue-500" aria-label="マーブル数">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between mb-1">
+              <span>摩擦係数</span><span id="friction-val">0.02</span>
+            </label>
+            <input type="range" id="friction" min="0" max="0.08" value="0.02" step="0.005" class="w-full accent-orange-500" aria-label="摩擦係数">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 flex justify-between mb-1">
+              <span>重力</span><span id="gravity-val">0.4</span>
+            </label>
+            <input type="range" id="gravity" min="0.1" max="1.0" value="0.4" step="0.05" class="w-full accent-green-500" aria-label="重力">
+          </div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button onclick="startRace()" id="btn-start" class="flex-1 bg-blue-600 hover:bg-blue-500 py-2 rounded-lg text-xs font-medium" aria-label="レース開始">▶ スタート</button>
+          <button onclick="resetRace()" class="flex-1 bg-gray-700 hover:bg-gray-600 py-2 rounded-lg text-xs font-medium" aria-label="リセット">↺ リセット</button>
+        </div>
+      </div>
+
+      <!-- Commentary -->
+      <div class="bg-blue-900/20 rounded-xl p-4 border border-blue-800/50">
+        <h2 class="font-semibold text-blue-300 mb-2">📣 実況</h2>
+        <div id="commentary" class="text-xs text-gray-300 space-y-1 h-28 overflow-y-auto">
+          <p class="text-gray-500">レース開始をお待ちください...</p>
+        </div>
+      </div>
+
+      <!-- Record -->
+      <div class="bg-blue-900/20 rounded-xl p-4 border border-blue-800/50">
+        <h2 class="font-semibold text-blue-300 mb-2">🏆 歴代記録</h2>
+        <div id="records" class="text-xs text-gray-300 space-y-1 max-h-32 overflow-y-auto">
+          <p class="text-gray-500">記録なし</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Canvas area -->
+    <div class="lg:col-span-2">
+      <canvas id="race-canvas" width="400" height="500" class="w-full bg-gray-900" role="img" aria-label="マーブルレースコース"></canvas>
+    </div>
+
+    <!-- Rankings -->
+    <div class="space-y-3">
+      <div class="bg-blue-900/20 rounded-xl p-4 border border-blue-800/50">
+        <h2 class="font-semibold text-blue-300 mb-3">🏅 現在の順位</h2>
+        <div id="ranking-list" class="space-y-2"></div>
+      </div>
+
+      <div class="bg-blue-900/20 rounded-xl p-4 border border-blue-800/50">
+        <h2 class="font-semibold text-blue-300 mb-2">📊 レース情報</h2>
+        <div class="space-y-1 text-xs text-gray-300" id="race-info">
+          <div class="flex justify-between"><span>経過時間</span><span id="race-time" class="text-blue-300">0.0s</span></div>
+          <div class="flex justify-between"><span>状態</span><span id="race-status" class="text-yellow-300">待機中</span></div>
+          <div class="flex justify-between"><span>完走数</span><span id="finish-count" class="text-green-300">0</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+const CANVAS_W = 400, CANVAS_H = 500;
+const MARBLE_COLORS = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#a855f7','#06b6d4','#f97316','#ec4899'];
+const MARBLE_NAMES = ['レッド','ブルー','グリーン','イエロー','パープル','シアン','オレンジ','ピンク'];
+
+let canvas, ctx, animFrame, raceStartTime, raceRunning = false;
+let marbles = [];
+let trackPoints = [];
+let finishers = [];
+let records = JSON.parse(localStorage.getItem('marble-records') || '[]');
+let commentaryLog = [];
+let lastCommentTime = 0;
+let raceTimer = 0;
+let tickCount = 0;
+
+function getSliders() {
+  return {
+    count: parseInt(document.getElementById('marble-count').value),
+    friction: parseFloat(document.getElementById('friction').value),
+    gravity: parseFloat(document.getElementById('gravity').value),
+    courseType: document.getElementById('c-type').value,
+  };
+}
+
+function buildTrack(type) {
+  const pts = [];
+  const W = CANVAS_W, H = CANVAS_H;
+  const margin = 30;
+  if (type === 'straight') {
+    for (let i = 0; i <= 20; i++) pts.push({ x: W/2 + (i%2===0?-30:30), y: margin + (H-2*margin)*i/20 });
+  } else if (type === 'winding') {
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      const x = W/2 + Math.sin(t * Math.PI * 4) * (W/2 - margin - 20);
+      const y = margin + (H - 2*margin) * t;
+      pts.push({ x, y });
+    }
+  } else if (type === 'zigzag') {
+    for (let i = 0; i <= 16; i++) {
+      pts.push({ x: i%2===0 ? margin+20 : W-margin-20, y: margin + (H-2*margin)*i/16 });
+    }
+  } else { // spiral
+    for (let i = 0; i <= 30; i++) {
+      const t = i / 30;
+      const r = (W/2 - margin) * (1 - t * 0.7);
+      const angle = t * Math.PI * 6 - Math.PI/2;
+      pts.push({ x: W/2 + Math.cos(angle)*r, y: H/2 + Math.sin(angle)*r + (t-0.5)*200 });
+    }
+  }
+  return pts;
+}
+
+function getTrackPos(t) {
+  // t in [0,1], returns {x,y} along track
+  const pts = trackPoints;
+  if (pts.length < 2) return pts[0] || {x:0,y:0};
+  const idx = Math.min(pts.length - 2, Math.floor(t * (pts.length - 1)));
+  const local = (t * (pts.length-1)) - idx;
+  const a = pts[idx], b = pts[idx+1];
+  return { x: a.x + (b.x - a.x)*local, y: a.y + (b.y - a.y)*local };
+}
+
+function initMarbles() {
+  const { count } = getSliders();
+  marbles = [];
+  for (let i = 0; i < count; i++) {
+    marbles.push({
+      id: i,
+      name: MARBLE_NAMES[i],
+      color: MARBLE_COLORS[i],
+      t: 0,         // progress [0,1]
+      speed: 0,
+      finished: false,
+      finishTime: null,
+      rank: null,
+      // random jitter to spread start positions
+      jitter: (Math.random() - 0.5) * 0.02,
+    });
+  }
+  finishers = [];
+}
+
+function startRace() {
+  resetRace();
+  raceRunning = true;
+  raceStartTime = Date.now();
+  document.getElementById('race-status').textContent = 'レース中！';
+  document.getElementById('btn-start').disabled = true;
+  addCommentary('🚀 レーススタート！' + marbles.length + '個のマーブルが出走！');
+  tickCount = 0;
+  loop();
+}
+
+function resetRace() {
+  raceRunning = false;
+  cancelAnimationFrame(animFrame);
+  trackPoints = buildTrack(document.getElementById('c-type').value);
+  initMarbles();
+  document.getElementById('race-status').textContent = '待機中';
+  document.getElementById('race-time').textContent = '0.0s';
+  document.getElementById('finish-count').textContent = '0';
+  document.getElementById('btn-start').disabled = false;
+  commentaryLog = [];
+  document.getElementById('commentary').innerHTML = '<p class="text-gray-500">レース開始をお待ちください...</p>';
+  draw();
+  renderRanking();
+}
+
+function loop() {
+  if (!raceRunning) return;
+  update();
+  draw();
+  renderRanking();
+  raceTimer = (Date.now() - raceStartTime) / 1000;
+  document.getElementById('race-time').textContent = raceTimer.toFixed(1) + 's';
+  document.getElementById('finish-count').textContent = finishers.length;
+  tickCount++;
+
+  // Commentary events
+  if (tickCount % 60 === 0) generateCommentary();
+
+  if (finishers.length === marbles.length) {
+    endRace();
+    return;
+  }
+  animFrame = requestAnimationFrame(loop);
+}
+
+function update() {
+  const { gravity, friction } = getSliders();
+  marbles.forEach(m => {
+    if (m.finished) return;
+    // Calculate slope at current position
+    const pos0 = getTrackPos(m.t);
+    const pos1 = getTrackPos(Math.min(1, m.t + 0.005));
+    const dy = pos1.y - pos0.y;
+    const slope = dy / (Math.abs(pos1.x - pos0.x + 0.001));
+
+    // Gravity acceleration based on slope
+    const accel = gravity * Math.sin(Math.atan2(dy, pos1.x - pos0.x + 0.001));
+    m.speed += accel * 0.1;
+    m.speed = Math.max(0, m.speed - friction * m.speed);
+    m.speed = Math.min(0.08, m.speed);
+
+    // Minimum speed to keep moving
+    if (m.speed < 0.002) m.speed += 0.001;
+
+    m.t += m.speed * 0.01 + (Math.abs(m.jitter) * 0.0001);
+    m.t = Math.min(1, m.t);
+
+    if (m.t >= 0.99 && !m.finished) {
+      m.finished = true;
+      m.finishTime = raceTimer;
+      m.rank = finishers.length + 1;
+      finishers.push(m);
+      const medals = ['🥇','🥈','🥉','🏅'];
+      addCommentary(`${medals[m.rank-1]||'🏅'} ${m.name} が${m.rank}位でゴール！ (${m.finishTime.toFixed(2)}s)`);
+    }
+  });
+}
+
+function draw() {
+  const pts = trackPoints;
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Background
+  ctx.fillStyle = '#0a0a20';
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // Track (multiple lanes)
+  if (pts.length >= 2) {
+    const laneWidth = 36;
+    ctx.lineWidth = laneWidth;
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // Track border
+    ctx.lineWidth = laneWidth + 4;
+    ctx.strokeStyle = '#334155';
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+
+    // Track surface
+    ctx.lineWidth = laneWidth - 4;
+    ctx.strokeStyle = '#1e3a5f';
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+  }
+
+  // Start/Finish lines
+  if (pts.length >= 2) {
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x - 20, pts[0].y);
+    ctx.lineTo(pts[0].x + 20, pts[0].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#22c55e';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText('START', pts[0].x - 15, pts[0].y - 5);
+
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pts[pts.length-1].x - 20, pts[pts.length-1].y);
+    ctx.lineTo(pts[pts.length-1].x + 20, pts[pts.length-1].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillText('GOAL', pts[pts.length-1].x - 12, pts[pts.length-1].y + 14);
+  }
+
+  // Marbles
+  marbles.forEach((m, mi) => {
+    if (m.finished) return;
+    const pos = getTrackPos(m.t);
+    const offset = (mi - marbles.length/2) * 4; // lane offset
+
+    ctx.save();
+    ctx.shadowColor = m.color;
+    ctx.shadowBlur = 8;
+
+    // Glow
+    const grad = ctx.createRadialGradient(pos.x+offset, pos.y, 0, pos.x+offset, pos.y, 10);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.3, m.color);
+    grad.addColorStop(1, m.color + '80');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(pos.x + offset, pos.y, 8, 0, 2*Math.PI);
+    ctx.fill();
+
+    ctx.restore();
+
+    // Name label
+    ctx.fillStyle = '#ffffff99';
+    ctx.font = '8px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(m.name.charAt(0), pos.x + offset, pos.y + 3);
+  });
+}
+
+function generateCommentary() {
+  const active = marbles.filter(m => !m.finished).sort((a,b) => b.t - a.t);
+  if (active.length === 0) return;
+  const comments = [
+    `⚡ ${active[0].name} がトップを快走中！`,
+    `💨 ${active[0].name} vs ${active[1]?.name||'?'} の激しい競り合い！`,
+    `🔥 残り${Math.round((1-active[0].t)*100)}% ゴールまであと少し！`,
+    `🌀 コーナーでスリップ！`,
+    `🎯 ${active[Math.floor(Math.random()*active.length)]?.name} がスパート開始！`,
+  ];
+  addCommentary(comments[Math.floor(Math.random() * comments.length)]);
+}
+
+function addCommentary(text) {
+  commentaryLog.unshift(text);
+  if (commentaryLog.length > 20) commentaryLog.pop();
+  const el = document.getElementById('commentary');
+  el.innerHTML = commentaryLog.map(t => `<p>${escapeHtml(t)}</p>`).join('');
+}
+
+function renderRanking() {
+  const sorted = [...marbles].sort((a,b) => {
+    if (a.finished && b.finished) return (a.rank||99) - (b.rank||99);
+    if (a.finished) return -1;
+    if (b.finished) return 1;
+    return b.t - a.t;
+  });
+  const medals = ['🥇','🥈','🥉'];
+  document.getElementById('ranking-list').innerHTML = sorted.map((m, i) => {
+    const medal = m.finished ? (medals[m.rank-1]||'🏅') : (i===0 ? '🔵' : '⚪');
+    const bg = m.finished ? 'bg-gray-800/50' : i===0 ? 'bg-blue-900/30' : 'bg-gray-800/20';
+    return `<div class="flex items-center gap-2 rounded-lg px-2 py-1.5 ${bg} marble-rank">
+      <span class="text-base">${medal}</span>
+      <div class="w-3 h-3 rounded-full flex-shrink-0" style="background:${m.color}"></div>
+      <span class="text-xs flex-1">${escapeHtml(m.name)}</span>
+      <span class="text-xs ${m.finished ? 'text-green-400' : 'text-gray-400'}">${m.finished ? m.finishTime.toFixed(2)+'s' : Math.round(m.t*100)+'%'}</span>
+    </div>`;
+  }).join('');
+}
+
+function endRace() {
+  raceRunning = false;
+  document.getElementById('race-status').textContent = '終了！';
+  document.getElementById('btn-start').disabled = false;
+  addCommentary('🏁 レース終了！全マーブルがゴール！');
+
+  const winner = finishers[0];
+  if (winner) {
+    records.unshift({ winner: winner.name, color: winner.color, time: winner.finishTime.toFixed(2), count: marbles.length, date: new Date().toLocaleDateString('ja-JP') });
+    if (records.length > 8) records = records.slice(0, 8);
+    localStorage.setItem('marble-records', JSON.stringify(records));
+    renderRecords();
+  }
+}
+
+function renderRecords() {
+  const el = document.getElementById('records');
+  if (records.length === 0) { el.innerHTML = '<p class="text-gray-500">記録なし</p>'; return; }
+  el.innerHTML = records.map(r =>
+    `<div class="flex justify-between items-center">
+      <div class="flex items-center gap-1">
+        <div class="w-2 h-2 rounded-full" style="background:${escapeHtml(r.color)}"></div>
+        <span>${escapeHtml(r.winner)}</span>
+      </div>
+      <span class="text-blue-300">${escapeHtml(r.time)}s</span>
+    </div>`
+  ).join('');
+}
+
+// Slider live update
+['marble-count','friction','gravity'].forEach(id => {
+  document.getElementById(id).addEventListener('input', e => {
+    document.getElementById(id+'-val').textContent = e.target.value;
+  });
+});
+
+// Init
+canvas = document.getElementById('race-canvas');
+ctx = canvas.getContext('2d');
+trackPoints = buildTrack('winding');
+initMarbles();
+draw();
+renderRanking();
+renderRecords();
+</script>
+</body>
+</html>
